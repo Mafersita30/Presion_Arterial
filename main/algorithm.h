@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+
+#include <stddef.h> // Para baseling
+
 void remove_dc_part(int32_t *ir_buffer, int32_t *red_buffer, uint64_t *ir_mean, uint64_t *red_mean);
 void calculate_linear_regression(double *angular_coef, double *linear_coef, int32_t *data);
 double correlation_datay_datax(int32_t *data_red, int32_t *data_ir);
@@ -29,5 +32,9 @@ double auto_correlation_function(int32_t *data, int32_t lag);
 #define DELAY_AMOSTRAGEM 40
 //#define DELAY_AMOSTRAGEM 10
 
+
+// PARA baseline
+// Elimina la tendencia polinomial de grado dado (3 o 4 recomendado)
+void remove_polynomial_baseline(float *data, size_t n, int degree);
 
 #endif

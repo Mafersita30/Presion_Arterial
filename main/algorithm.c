@@ -2,6 +2,9 @@
 #include <math.h>
 #include <stdbool.h>
 
+
+#include <stdlib.h> // Para baseling
+
 double time_array[BUFFER_SIZE];
 
 #define DEBUG true
@@ -276,4 +279,81 @@ double rms_value(int32_t *data)
 	if (promedio < 0) promedio = 0;
 	result = sqrt(promedio);
 	return result;
+}
+
+
+
+
+// PARA baseline
+// Elimina la tendencia polinomial de grado dado (3 o 4 recomendado)
+// Función interna para resolver un sistema lineal por eliminación de Gauss
+static void solve_linear_system(float **A, float *b, float *x, int n) {
+    for (int i = 0; i < n; i++) {
+        // Pivoteo parcial
+        float maxEl = fabsf(A[i][i]);
+        int maxRow = i;
+        for (int k = i + 1; k < n; k++) {
+            if (fabsf(A[k][i]) > maxEl) {
+                maxEl = fabsf(A[k][i]);
+                maxRow = k;
+            }
+        }
+        // Intercambio de filas
+        if (maxRow != i) {
+            float *tmpA = A[i]; A[i] = A[maxRow]; A[maxRow] = tmpA;
+            float tmpB = b[i]; b[i] = b[maxRow]; b[maxRow] = tmpB;
+        }
+
+        // Normalización y eliminación
+        for (int k = i + 1; k < n; k++) {
+            float c = -A[k][i] / A[i][i];
+            for (int j = i; j < n; j++)
+                A[k][j] += c * A[i][j];
+            b[k] += c * b[i];
+        }
+    }
+
+    // Sustitución hacia atrás
+    for (int i = n - 1; i >= 0; i--) {
+        x[i] = b[i] / A[i][i];
+        for (int k = i - 1; k >= 0; k--)
+            b[k] -= A[k][i] * x[i];
+    }
+}
+
+void remove_polynomial_baseline(float *data, size_t n, int degree) {
+    if (degree < 1 || degree > 6 || n < (size_t)(degree + 1)) return;
+
+    // Crear matriz A (ecuaciones normales) y vector b
+    float **A = (float **)malloc((degree + 1) * sizeof(float *));
+    for (int i = 0; i <= degree; i++)
+        A[i] = (float *)calloc(degree + 1, sizeof(float));
+    float *b = (float *)calloc(degree + 1, sizeof(float));
+    float *coef = (float *)calloc(degree + 1, sizeof(float));
+
+    // Calcular sumatorias para mínimos cuadrados
+    for (size_t i = 0; i < n; i++) {
+        float x = (float)i;
+        float y = data[i];
+        for (int row = 0; row <= degree; row++) {
+            for (int col = 0; col <= degree; col++)
+                A[row][col] += powf(x, row + col);
+            b[row] += y * powf(x, row);
+        }
+    }
+
+    // Resolver el sistema
+    solve_linear_system(A, b, coef, degree + 1);
+
+    // Aplicar corrección
+    for (size_t i = 0; i < n; i++) {
+        float x = (float)i;
+        float y_fit = 0.0f;
+        for (int j = 0; j <= degree; j++)
+            y_fit += coef[j] * powf(x, j);
+        data[i] -= y_fit;
+    }
+
+    for (int i = 0; i <= degree; i++) free(A[i]);
+    free(A); free(b); free(coef);
 }

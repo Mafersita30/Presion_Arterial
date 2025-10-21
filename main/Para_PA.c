@@ -127,7 +127,7 @@ char *data = NULL;
 //*Declaración de funciones
 void app_main();
 void fill_buffers_data();
-void teleplot_task(void *arg);
+//void teleplot_task(void *arg);
 void sensor_data_reader(void *pvParameters);
 float spo2_suave(float new_spo2_value);
 float heart_rate_suave(float new_bpm_value);
@@ -174,10 +174,10 @@ void app_main(void)
         
     // Crear tareas sensores
     xTaskCreate(sensor_data_reader, "Data", 10240, NULL, 5, &sensor_reader_handle);
-	xTaskCreate(teleplot_task, "teleplot_task", 4096, NULL, 5, NULL);
+	//xTaskCreate(teleplot_task, "teleplot_task", 4096, NULL, 5, NULL);
 }
 
-
+/*
 void teleplot_task(void *arg)
 {
     filter_init();
@@ -194,38 +194,19 @@ void teleplot_task(void *arg)
 
         vTaskDelay(pdMS_TO_TICKS(10));  // 10 ms = 100 Hz
 
-		/*
-        printf(">ir:%ld\r\n", ir_see);
-        printf(">red:%ld\r\n", red_see);
+		
+        //printf(">ir:%ld\r\n", ir_see);
+        //printf(">red:%ld\r\n", red_see);
         //printf(">corr:%.3f\r\n", ax);
-        fflush(stdout);*/
+        //fflush(stdout);
 
         //printf("%ld,%ld,\r\n", ir_see, red_see);
         //fflush(stdout);
 
     }
 
-	
-//! Función nueva para graficar en TELEPLOT
-
-
-
-
-filter_init();
-
-    while (1) {
-		read_max30102_fifo(&max, &red_data, &ir_data);
-        float ir_raw = ir_data;  // lee del sensor
-        float ir_nodc = remove_dc(ir_raw);
-        float ir_filtered = filter_process(ir_nodc);
-
-        printf(">ir:%.3f\r\n", ir_filtered);
-        fflush(stdout);
-
-        vTaskDelay(pdMS_TO_TICKS(DELAY_AMOSTRAGEM));  // 10 ms = 100 Hz
-    }
 }
-
+*/
 
 //? Funcionamiento de la detección y procesamiento de FC y SpO2
 
@@ -261,13 +242,52 @@ void sensor_data_reader(void *pvParameters)
 	double r0_autocorrelation;
     float heart_rate_filtrado = 0;
     float SpO2_filtrado = 0;
-    
+
+	filter_init();  //! Se añade para Presion Arterial
+
 	for(;;){
 		fill_buffers_data();                    // Rellena los buffers con datos del sensor
 		temperature = get_max30102_temp(&max);      // Lee temperatura del sensor
 		remove_dc_part(ir_data_buffer, red_data_buffer, &ir_mean, &red_mean);   // Elimina la componente DC de las señales
-		remove_trend_line(ir_data_buffer);        // Elimina tendencia lineal
-		remove_trend_line(red_data_buffer);       // Elimina tendencia lineal	
+		
+		//!==================================================== Cambio aqui =======
+		// Convierte los datos int32_t a float para procesarlos
+		float ir_buf_f[BUFFER_SIZE];
+        float red_buf_f[BUFFER_SIZE];
+        for (size_t i = 0; i < BUFFER_SIZE; ++i) {
+            ir_buf_f[i]  = (float)ir_data_buffer[i];
+            red_buf_f[i] = (float)red_data_buffer[i];
+        }
+		// Aplicar filtro Butterworth pasa banda
+		for (size_t i = 0; i < BUFFER_SIZE; ++i)
+		{
+			ir_buf_f[i] = filter_process(ir_buf_f[i]);
+			red_buf_f[i] = filter_process(red_buf_f[i]);
+		}
+		//!==================================================== Cambio aqui =======
+		// Elimina la tendencia polinomial de las señales
+		remove_polynomial_baseline(ir_buf_f, BUFFER_SIZE, 4);  // Elimina tendencia polinomial
+		remove_polynomial_baseline(red_buf_f, BUFFER_SIZE, 4); // Elimina tendencia polinomial
+
+		/*//!==================================================== Cambio aqui =======
+		// Aplicar filtro Butterworth pasa banda
+		for (size_t i = 0; i < BUFFER_SIZE; ++i)
+		{
+			ir_buf_f[i] = filter_process(ir_buf_f[i]);
+			red_buf_f[i] = filter_process(red_buf_f[i]);
+		} //!==================================================== Cambio aqui ======= 
+*/
+		//!==================================================== Cambio aqui =======
+		// Convierte los datos float de nuevo a int32_t para el procesamiento posterior
+		for (size_t i = 0; i < BUFFER_SIZE; ++i) {
+            ir_data_buffer[i]  = (int32_t)roundf(ir_buf_f[i]);
+            red_data_buffer[i] = (int32_t)roundf(red_buf_f[i]);
+        }//!==================================================== Cambio aqui =======
+
+		//remove_trend_line(ir_data_buffer);        // Elimina tendencia lineal
+		//remove_trend_line(red_data_buffer);       // Elimina tendencia lineal	
+
+
 		double pearson_correlation = correlation_datay_datax(red_data_buffer, ir_data_buffer);     // Evalúa la calidad de señal
 		int heart_rate = calculate_heart_rate(ir_data_buffer, &r0_autocorrelation, auto_correlationated_data);    // Calcula la frecuencia cardíaca
         
@@ -304,10 +324,19 @@ void sensor_data_reader(void *pvParameters)
 				//saturacion = SpO2_filtrado;
 				printf("SpO2 filtrado = %.2f\n", SpO2_filtrado);
 			}
-			
 
+			
 			printf("SPO2 %f\n", spo2);
 
+			//! Modo DEBUG: para imprimit datos en TELEPLOT =============================================
+			for (int i = 0; i < BUFFER_SIZE; i++)
+			{
+				printf(">ir_filtered:%ld\n", ir_data_buffer[i]);
+				printf(">red_filtered:%ld\n", red_data_buffer[i]);
+				fflush(stdout);
+				vTaskDelay(pdMS_TO_TICKS(10)); // Pequeño retardo para no saturar
+			}
+			//! =========================================================================================
 		}
 
         xSemaphoreTake(sensor_mutex, portMAX_DELAY);
